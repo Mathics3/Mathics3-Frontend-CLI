@@ -37,6 +37,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
     "Topic :: Scientific/Engineering",
@@ -77,19 +78,11 @@ exclude = [
 reportMissingImports = true
 typeCheckingMode = "basic"
 
-[tool.setuptools]
-packages = [
-    "mathicsscript",
-]
-
 [tool.setuptools.package-data]
-"mathics_scanner" = [
-    "mathicsscript/data/inputrc-no-unicode",
-    "mathicsscript/data/inputrc-unicode",
-    "mathicsscript/user-settings.m",
-    "mathicsscript/autoload/settings.m",
-    "mathicsscript/config.asy",
-]
+mathicsscript = ["data/*"]
+
+[tool.setuptools.packages.find]
+include = ["mathicsscript", "mathicsscript.*"]
 
 [tool.setuptools.dynamic]
 version = {attr = "mathicsscript.version.__version__"}
