@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 #   Copyright (C) 2020-2022, 2024, 2025-2026 Rocky Bernstein <rb@dustyfeet.com>
 
 import locale
@@ -177,7 +176,6 @@ class TerminalShellCommon(MathicsLineFeeder, SessionShell):
 
     def errmsg(self, message: str):
         print(f"{self.outcolors[0]}{message}{self.outcolors[3]}")
-        return
 
     def feed(self):
         prompt_str = self.in_prompt if self.prompt else ""

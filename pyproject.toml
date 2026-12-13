@@ -22,7 +22,7 @@ dependencies = [
     "Mathics3_pygments>=10.0.0",
     "term-background >= 1.0.5",
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 readme = "README.rst"
 license = "GPL-3.0-or-later"
 keywords = ["Mathematica", "Wolfram", "Interpreter", "Shell", "Math", "CAS"]
@@ -33,7 +33,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -75,8 +74,20 @@ exclude = [
     "**/__pycache__"
 ]
 
-reportMissingImports = true
-typeCheckingMode = "basic"
+[tool.ruff.lint]
+extend-select = ["I"]
+
+## Consider adding the below to make ruff sort more like isort?
+# [tool.ruff.lint.isort]
+# case-sensitive = false
+# order-by-type = true
+# force-sort-within-sections = false
+# combine-as-imports = false
+# known-first-party = ["your_package"]
+# section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+
+# reportMissingImports = true
+# typeCheckingMode = "basic"
 
 [tool.setuptools.package-data]
 mathicsscript = ["data/*"]
