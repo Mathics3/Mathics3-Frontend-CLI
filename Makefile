@@ -9,7 +9,7 @@ PYTHON ?= python3
 PIP ?= pip3
 RM  ?= rm
 
-.PHONY: all build \
+.PHONY: all build build-full\
        ChangeLog-without-corrections \
        check clean inputrc develop dist doc \
        pytest sdist test \
@@ -20,7 +20,11 @@ all: develop
 
 #: build everything needed to install
 build: inputrc
-	$(PYTHON) ./setup.py build
+	$(PIP) install -e .
+
+#: build everything needed to install
+build-full: inputrc
+	$(PIP) install -e .[full]
 
 #: Set up to run from the source tree
 develop: inputrc
