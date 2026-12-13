@@ -40,5 +40,5 @@ jobs:
           make
       - name: Test Mathics3 script
         run: |
-          pip3 install -r requirements-dev.txt
+          python -m pip install -e .[dev]
           make check

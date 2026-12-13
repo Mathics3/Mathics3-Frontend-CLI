@@ -39,5 +39,5 @@ jobs:
           make
       - name: Test Mathics3 script
         run: |
-          pip3 install pytest
+          python -m pip install -e .[dev]
           make check
