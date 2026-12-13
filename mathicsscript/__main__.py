@@ -15,6 +15,7 @@
 
 import atexit
 import gc
+import importlib
 import os
 import os.path as osp
 import sys
@@ -23,28 +24,20 @@ from pathlib import Path
 import click
 from mathics import license_string, settings, version_info
 from mathics.core.attributes import attribute_string_to_number
-from mathics.core.expression import from_python
 from mathics.core.evaluation import Evaluation
+from mathics.core.expression import from_python
 from mathics.core.parser import MathicsFileLineFeeder
-from mathics.core.symbols import Symbol, SymbolNull, SymbolFalse, SymbolTrue
-from mathicsscript.repl import TerminalOutput, interactive_eval_loop, readline_choices
+from mathics.core.symbols import Symbol, SymbolFalse, SymbolNull, SymbolTrue
 from mathics.session import autoload_files
 
 from mathicsscript.asymptote import asymptote_version
+from mathicsscript.format import format_output, matplotlib_version
+from mathicsscript.repl import TerminalOutput, interactive_eval_loop, readline_choices
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon
 from mathicsscript.version import __version__
 
-from mathicsscript.format import format_output, matplotlib_version
-
-try:
-    import readline
-
-    have_readline = True
-except ImportError:
-    have_readline = False
-
-
+have_readline = importlib.util.find_spec("readline") is not None
 version_string = """Mathics3 {mathics}
 on {python}
 
@@ -90,14 +83,13 @@ def ensure_settings():
         try:
             with open(srcfn, "r") as src:
                 buffer = src.readlines()
-        except IOError:
+        except OSError:
             print(f"'{srcfn}' was not found.")
             return ""
         try:
             with open(settings_file, "w") as dst:
-                for c in buffer:
-                    dst.write(c)
-        except IOError:
+                dst.writelines(buffer)
+        except OSError:
             print(f" '{settings_file}'  cannot be written.")
             return ""
     return settings_file
@@ -136,7 +128,7 @@ Evaluation.format_output = format_output
 case_sensitive = {"case_sensitive": False}
 
 
-@click.command(context_settings=dict(help_option_names=["-h", "-help", "--help"]))
+@click.command(context_settings={"help_option_names": ["-h", "-help", "--help"]})
 @click.option(
     "--edit-mode",
     "-e",
@@ -204,13 +196,6 @@ case_sensitive = {"case_sensitive": False}
     help="Do not prompt In[] or Out[].",
 )
 @click.option(
-    "--pyextensions",
-    "-l",
-    required=False,
-    multiple=True,
-    help="directory to load extensions in Python",
-)
-@click.option(
     "-c",
     "-code",
     "--code",
@@ -218,13 +203,6 @@ case_sensitive = {"case_sensitive": False}
     "multiple times. Sets --quiet and --no-completion",
     multiple=True,
     required=False,
-)
-@click.option(
-    "-f",
-    "-file",
-    "--file",
-    type=click.Path(readable=True),
-    help=("Give a file containing Mathics3 source code to execute."),
 )
 @click.option(
     "-s",
@@ -276,7 +254,6 @@ def main(
     charset,
     post_mortem,
     prompt,
-    pyextensions,
     code,
     file,
     style,
@@ -291,20 +268,7 @@ def main(
     """
 
     exit_rc = 0
-
-    # Registered first, so it runs last among the atexit handlers.
-    # Freezing moves every tracked object into the permanent generation,
-    # so the collection in Py_Finalize() does not walk the large
-    # Generation 2 graph left by packages such as Rubi. Unlike os._exit(),
-    # the other atexit handlers, stream flushes and exit codes are kept.
-    atexit.register(gc.freeze)
-
     quit_command = "CTRL-BREAK" if sys.platform == "win32" else "CONTROL-D"
-
-    extension_modules = []
-    if pyextensions:
-        for ext in pyextensions:
-            extension_modules.append(ext)
 
     definitions.set_line_no(0)
     # Set a default value for $ShowFullFormInput to False.
@@ -316,10 +280,13 @@ def main(
         ("$UseMatplotlib", matplotlib),
     ):
         definitions.set_ownvalue(
-            f"Settings`{setting_name}", from_python(True if setting_value else False)
+            f"Settings`{setting_name}", from_python(bool(setting_value))
         )
 
-    if os.environ.get("NO_COLOR", False) and style not in (None, "None"):
+    if os.environ.get("NO_COLOR", None) and style not in (
+        None,
+        "None",
+    ):
         print('Environment variable NO_COLOR set when "style" option given.')
         print("NO_COLOR setting ignored.")
 
@@ -391,19 +358,22 @@ def main(
                 shell.definitions, output=TerminalOutput(shell), format="text"
             )
             shell.terminal_formatter = None
-            result = evaluation.parse_evaluate(expr, timeout=settings.TIMEOUT)
-            shell.print_result(result, prompt, "text", strict_wl_output)
+            try:
+                result = evaluation.parse_evaluate(expr, timeout=settings.TIMEOUT)
+                shell.print_result(result, prompt, "text", strict_wl_output)
 
-            # After the next release, we can remove the hasattr test.
-            if hasattr(evaluation, "exc_result"):
-                if evaluation.exc_result == Symbol("Null"):
-                    exit_rc = 0
-                elif evaluation.exc_result == Symbol("$Aborted"):
-                    exit_rc = -1
-                elif evaluation.exc_result == Symbol("Overflow"):
-                    exit_rc = -2
-                else:
-                    exit_rc = -3
+                # After the next release, we can remove the hasattr test.
+                if hasattr(evaluation, "exc_result"):
+                    if evaluation.exc_result == Symbol("Null"):
+                        exit_rc = 0
+                    elif evaluation.exc_result == Symbol("$Aborted"):
+                        exit_rc = -1
+                    elif evaluation.exc_result == Symbol("Overflow"):
+                        exit_rc = -2
+                    else:
+                        exit_rc = -3
+            except SystemExit as e:
+                raise click.exceptions.Exit(e.code)
 
         if not persist:
             return exit_rc

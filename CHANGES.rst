@@ -1,6 +1,20 @@
 CHANGES
 =======
 
+11.
+------
+
+Dec xx, 2026?
+
+Supports Python 3.15. Python 3.11 support dropped.
+
+Remove --file option (use file argument instead)
+Remove --pyextensions option.
+
+ruff code
+
+
+
 10.0.0
 ------
 
