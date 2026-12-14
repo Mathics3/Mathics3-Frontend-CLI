@@ -2,8 +2,12 @@
 Format Mathics3 objects
 """
 
+import queue
 import math
 import random
+
+from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
 from tempfile import NamedTemporaryFile
 from typing import Callable
 
@@ -34,24 +38,30 @@ from mathicsscript.asymptote import Asy, write_asy_and_view
 PyMathicsGraph = Symbol("Pymathics`Graph")
 
 try:
-    from matplotlib import __version__ as matplotlib_version
-except ImportError:
+    matplotlib_version = version("matplotlib")
+except PackageNotFoundError:
     matplotlib_version = "??"
 
-try:
+has_matplotlib = find_spec("matplotlib") is not None
+has_pyplot = find_spec("matplotlib.pyplot") is not None
+has_mpimg = find_spec("matplotlib.image") is not None
+has_cairosvg = find_spec("cairosvg") is not None
+
+if has_pyplot:
     import matplotlib.pyplot as plt
-except ImportError:
+else:
     plt = None
 
-try:
+if has_mpimg:
     import matplotlib.image as mpimg
-except ImportError:
+else:
     mpimg = None
 
-try:
+if has_cairosvg:
     from cairosvg import svg2png
-except ImportError:
+else:
     svg2png = None
+
 
 have_asymptote = False
 try:
@@ -61,6 +71,9 @@ except Exception:
 else:
     have_asymptote = True
     asymptote_graph.size(200)
+
+# A place to put plots. The MainThread will pick this up and show it.
+plot_queue: queue.Queue = queue.Queue()
 
 
 def format_output(evaluation: Evaluation, expr, format=None):
@@ -162,13 +175,13 @@ def format_output(evaluation: Evaluation, expr, format=None):
         )
         try:
             svg2png(bytestring=svg_str, write_to=temp_png.name)
-            plt.axes().set_axis_off()
             img = mpimg.imread(temp_png)
-            plt.imshow(img)
-            plt.show()
             temp_png.close()
-        except:  # noqa
+        except Exception:  # noqa
             pass
+        else:
+            # Send image data
+            plot_queue.put(img)
         return expr_type
     elif (
         expr_head in (SymbolGraphics, SymbolPlot, SymbolGraphics3D)

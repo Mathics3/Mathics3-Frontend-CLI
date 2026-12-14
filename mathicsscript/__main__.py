@@ -31,7 +31,7 @@ from mathics.core.symbols import Symbol, SymbolFalse, SymbolNull, SymbolTrue
 from mathics.session import autoload_files
 
 from mathicsscript.asymptote import asymptote_version
-from mathicsscript.format import format_output, matplotlib_version
+from mathicsscript.format import format_output, matplotlib_version, plt
 from mathicsscript.repl import TerminalOutput, interactive_eval_loop, readline_choices
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon

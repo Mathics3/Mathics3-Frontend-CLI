@@ -25,6 +25,7 @@ import mathics.core as mathics_core
 from mathics import settings
 from mathics.core.evaluation import Evaluation, Output
 from mathics.core.systemsymbols import SymbolTeXForm
+from mathicsscript.format import plot_queue, plt
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon
 
@@ -42,6 +43,19 @@ except ImportError:
 else:
     readline_choices = ["GNU", "Prompt", "None"]
     have_readline = True
+
+
+def flush_plot_queue():
+    """
+    Show any images created in evaluation.
+    """
+    if plt is not None:
+        while not plot_queue.empty():
+            img = plot_queue.get_nowait()
+            ax = plt.axes([0.0, 0.0, 1.0, 1.0])
+            ax.set_axis_off()
+            ax.imshow(img)
+            plt.show()
 
 
 class TerminalOutput(Output):
@@ -137,6 +151,7 @@ def interactive_eval_loop(
                 shell.print_result(
                     result, prompt, output_style, strict_wl_output=strict_wl_output
                 )
+                flush_plot_queue()
 
         except ShellEscapeException as e:
             source_code = e.line
