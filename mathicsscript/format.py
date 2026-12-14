@@ -37,14 +37,20 @@ from mathicsscript.asymptote import Asy, write_asy_and_view
 
 PyMathicsGraph = Symbol("Pymathics`Graph")
 
-try:
-    matplotlib_version = version("matplotlib")
-except PackageNotFoundError:
-    matplotlib_version = "??"
-
 has_matplotlib = find_spec("matplotlib") is not None
-has_pyplot = find_spec("matplotlib.pyplot") is not None
-has_mpimg = find_spec("matplotlib.image") is not None
+matplotlib_version = "??"
+
+if has_matplotlib:
+    try:
+        matplotlib_version = version("matplotlib")
+    except PackageNotFoundError:
+        pass
+    has_pyplot = find_spec("matplotlib.pyplot") is not None
+    has_mpimg = find_spec("matplotlib.image") is not None
+else:
+    has_pyplot = False
+    has_mpimg = False
+
 has_cairosvg = find_spec("cairosvg") is not None
 
 if has_pyplot:
