@@ -78,8 +78,9 @@ else:
     have_asymptote = True
     asymptote_graph.size(200)
 
-# A place to put plots. The MainThread will pick this up and show it.
+# A place to put plots and images. The MainThread will pick this up and show it.
 plot_queue: queue.Queue = queue.Queue()
+image_queue: queue.Queue = queue.Queue()
 
 
 def format_output(evaluation: Evaluation, expr, format=None):
@@ -164,9 +165,8 @@ def format_output(evaluation: Evaluation, expr, format=None):
 
         if hasattr(expr, "pillow"):
             cmap = "gray" if expr.color_space == "Grayscale" else None
-            plt.axes().set_axis_off()
-            plt.imshow(expr.pillow, cmap=cmap)
-            plt.show()
+            # Pass the Pillow image and colormap to the main thread instead of calling plt.show()
+            image_queue.put((expr.pillow, cmap))
 
     elif (
         expr_head in (SymbolGraphics, SymbolPlot)

@@ -25,7 +25,7 @@ import mathics.core as mathics_core
 from mathics import settings
 from mathics.core.evaluation import Evaluation, Output
 from mathics.core.systemsymbols import SymbolTeXForm
-from mathicsscript.format import plot_queue, plt
+from mathicsscript.format import image_queue, plot_queue, plt
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon
 
@@ -45,7 +45,7 @@ else:
     have_readline = True
 
 
-def flush_plot_queue():
+def flush_drawing_queue():
     """
     Show any images created in evaluation.
     """
@@ -55,6 +55,12 @@ def flush_plot_queue():
             ax = plt.axes([0.0, 0.0, 1.0, 1.0])
             ax.set_axis_off()
             ax.imshow(img)
+            plt.show()
+        while not image_queue.empty():
+            pillow_img, cmap = image_queue.get_nowait()
+            ax = plt.axes([0.0, 0.0, 1.0, 1.0])
+            ax.set_axis_off()
+            ax.imshow(pillow_img, cmap=cmap)
             plt.show()
 
 
@@ -151,7 +157,7 @@ def interactive_eval_loop(
                 shell.print_result(
                     result, prompt, output_style, strict_wl_output=strict_wl_output
                 )
-                flush_plot_queue()
+                flush_drawing_queue()
 
         except ShellEscapeException as e:
             source_code = e.line

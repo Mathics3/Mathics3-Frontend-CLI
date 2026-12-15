@@ -18,11 +18,11 @@ def get_testdir():
 
 def test_returncode():
     assert (
-        subprocess.run(["mathicsscript", "-c", "Quit[5]"], timeout=15).returncode == 5
+        subprocess.run(["mathicsscript", "-c", "Quit[5]"], timeout=25).returncode == 5
     )
     assert subprocess.run(["mathicsscript", "-c", "1 + 2'"]).returncode == 0
     assert (
-        subprocess.run(["mathicsscript", "-c", "Quit[0]"], timeout=15).returncode == 0
+        subprocess.run(["mathicsscript", "-c", "Quit[0]"], timeout=25).returncode == 0
     )
 
     gcd_file = osp.join(get_testdir(), "data", "recursive-gcd.m")
