@@ -13,8 +13,12 @@
 #   You should have received a copy of the GNU General Public License
 #   along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import atexit
-import gc
+# Note: atexit and gc.freeze() seem to interact badly with `logger.finalize()`;
+# logger gets imported somehow.
+
+# import atexit
+# import gc
+
 import importlib
 import os
 import os.path as osp
@@ -31,7 +35,7 @@ from mathics.core.symbols import Symbol, SymbolFalse, SymbolNull, SymbolTrue
 from mathics.session import autoload_files
 
 from mathicsscript.asymptote import asymptote_version
-from mathicsscript.format import format_output, matplotlib_version, plt
+from mathicsscript.format import format_output, matplotlib_version
 from mathicsscript.repl import TerminalOutput, interactive_eval_loop, readline_choices
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon
@@ -346,7 +350,7 @@ def main(
                             evaluation.evaluate(query, timeout=settings.TIMEOUT)
                     except KeyboardInterrupt:
                         print("\nKeyboardInterrupt")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 print(f"\nError reading {file}: {e}; skipping reading.")
                 file = None
             else:

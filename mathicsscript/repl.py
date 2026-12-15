@@ -160,11 +160,16 @@ def interactive_eval_loop(
                 continue
             if len(source_code) and source_code[1] == "!":
                 try:
-                    print(open(source_code[2:], "r").read())
-                except Exception:
+                    with open(source_code[2:], "r") as f:
+                        print(f.read())
+                except Exception:  # noqa: BLE001
                     shell.errmsg(str(sys.exc_info()[1]))
             else:
-                subprocess.run(source_code[1:], shell=True)
+                # Below, "check=False", because if we get an error, we should
+                # not terminate or raise an exception.
+                # We set "shell=true" because we do want to allow all shell-like
+                # variable substitutions and aliases.
+                subprocess.run(source_code[1:], shell=True, check=False)
 
                 # Should we test exit code for adding to history?
                 GNU_readline.add_history(source_code.rstrip())

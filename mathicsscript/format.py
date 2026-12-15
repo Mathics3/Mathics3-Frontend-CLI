@@ -2,14 +2,13 @@
 Format Mathics3 objects
 """
 
-import queue
 import math
+import queue
 import random
-
+from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 from tempfile import NamedTemporaryFile
-from typing import Callable
 
 import networkx as nx
 from mathics.core.atoms import String
@@ -33,6 +32,7 @@ from mathics.core.systemsymbols import (
 )
 from mathics.format.box import format_element
 from mathics.session import get_settings_value
+
 from mathicsscript.asymptote import Asy, write_asy_and_view
 
 PyMathicsGraph = Symbol("Pymathics`Graph")
@@ -72,7 +72,7 @@ else:
 have_asymptote = False
 try:
     asymptote_graph = Asy(show_help=False)
-except Exception:
+except Exception:  # noqa: BLE001
     asymptote_graph = None
 else:
     have_asymptote = True
@@ -109,7 +109,7 @@ def format_output(evaluation: Evaluation, expr, format=None):
         format = evaluation.format
 
     if isinstance(format, dict):
-        return dict((k, evaluation.format_output(expr, f)) for k, f in format.items())
+        return {k: evaluation.format_output(expr, f) for k, f in format.items()}
 
     expr_type = expr.get_head_name()
     expr_head = expr.get_head()
@@ -176,13 +176,12 @@ def format_output(evaluation: Evaluation, expr, format=None):
     ):
         svg_expr = Expression(SymbolExportString, expr, String("SVG"))
         svg_str = svg_expr.evaluate(evaluation).to_python(string_quotes=False)
-        temp_png = NamedTemporaryFile(
-            mode="w+b", suffix=".png", prefix="mathicsscript-"
-        )
         try:
-            svg2png(bytestring=svg_str, write_to=temp_png.name)
-            img = mpimg.imread(temp_png)
-            temp_png.close()
+            with NamedTemporaryFile(
+                mode="w+b", suffix=".png", prefix="mathicsscript-"
+            ) as temp_png:
+                svg2png(bytestring=svg_str, write_to=temp_png.name)
+                img = mpimg.imread(temp_png)
         except Exception:  # noqa
             pass
         else:
@@ -430,7 +429,7 @@ def hierarchy_pos(
             ]
         )
 
-    rootpos, leafpos, leaf_count = _hierarchy_pos(
+    rootpos, leafpos, _leaf_count = _hierarchy_pos(
         G,
         root,
         0,
@@ -452,11 +451,11 @@ def hierarchy_pos(
     y_list = {}
     for node in pos:
         x, y = pos[node] = (pos[node][0] * width / xmax, pos[node][1])
-        y_list[y] = y_list.get(y, set([]))
+        y_list[y] = y_list.get(y, set())
         y_list[y].add(x)
 
     min_sep = xmax
-    for y in y_list.keys():
+    for y in y_list.items():
         x_list = sorted(y_list[y])
         n = len(x_list) - 1
         if n <= 0:
@@ -477,8 +476,9 @@ def tree_layout(G):
     return pos
 
 
-def spiral_equidistant_layout(G, *args, **kwargs):
-    return nx.spiral_layout(G, equidistant=True, *args, **kwargs)
+def spiral_equidistant_layout(G, **kwargs):
+    kwargs.setdefault("equidistant", True)
+    return nx.spiral_layout(G, **kwargs)
 
 
 NETWORKX_LAYOUTS = {
@@ -573,7 +573,7 @@ def format_graph(G):
         draw_options["with_labels"] = bool(vertex_labels)
 
     if hasattr(G, "title") and G.title:
-        fig, ax = plt.subplots()  # Create a figure and an axes
+        _fig, ax = plt.subplots()  # Create a figure and an axes
         ax.set_title(G.title)
 
     layout_fn = None
@@ -591,4 +591,3 @@ def format_graph(G):
     else:
         nx.draw_shell(G, **draw_options)
     plt.show()
-    return None

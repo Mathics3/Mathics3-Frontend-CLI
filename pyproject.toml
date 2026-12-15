@@ -75,7 +75,7 @@ exclude = [
 ]
 
 [tool.ruff.lint]
-extend-select = ["I"]
+ignore = ["I001"]
 
 ## Consider adding the below to make ruff sort more like isort?
 # [tool.ruff.lint.isort]
