@@ -35,7 +35,12 @@ from mathics.core.symbols import Symbol, SymbolFalse, SymbolNull, SymbolTrue
 from mathics.session import autoload_files
 
 from mathicsscript.format import format_output, matplotlib_version
-from mathicsscript.repl import TerminalOutput, interactive_eval_loop, readline_choices
+from mathicsscript.repl import (
+    TerminalOutput,
+    flush_drawing_queue,
+    interactive_eval_loop,
+    readline_choices,
+)
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon
 from mathicsscript.version import __version__
@@ -128,6 +133,7 @@ def load_settings_file(shell):
                 evaluation.evaluate(query)
         except KeyboardInterrupt:
             shell.errmsg("\nKeyboardInterrupt")
+    flush_drawing_queue()
     return True
 
 
@@ -382,9 +388,11 @@ def main(
                     else:
                         exit_rc = -3
             except SystemExit as e:
+                flush_drawing_queue()
                 raise click.exceptions.Exit(e.code)
 
         if not persist:
+            flush_drawing_queue()
             return exit_rc
 
     if file is not None:
@@ -406,6 +414,7 @@ def main(
                 print("\nKeyboardInterrupt")
 
         if not persist:
+            flush_drawing_queue()
             return exit_rc
 
     if not quiet and prompt:
@@ -430,6 +439,7 @@ def main(
 
     definitions.set_line_no(0)
     interactive_eval_loop(shell, charset, prompt, strict_wl_output)
+    flush_drawing_queue()
     return exit_rc
 
 

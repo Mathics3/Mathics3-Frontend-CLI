@@ -58,6 +58,60 @@ plt = None
 svg2png = None
 
 
+def draw_graph(G):
+    """
+    Draw a Graph on the main thread.
+    """
+    # FIXME handle graphviz as well
+
+    global node_size
+    global cached_pair
+
+    pyplot = get_pyplot()
+    if pyplot is None:
+        return
+
+    cached_pair = None
+
+    graph_layout = G.graph_layout if hasattr(G, "graph_layout") else None
+    node_shape = G.node_shape if hasattr(G, "node_shape") else "o"
+
+    node_size = DEFAULT_NODE_SIZE
+    draw_options = {
+        "node_size": node_size,
+        "node_shape": node_shape,
+        # "with_labels": vertex_labels # Set below
+        # "font_size": 12,        # Harmonized
+        # "node_color": "white",  # Set below
+        # "edgecolors": "black",  # Set below
+        # "width": 5,             # Marmonized
+    }
+
+    vertex_labels = G.vertex_labels if hasattr(G, "vertex_labels") else False
+    if vertex_labels:
+        draw_options["with_labels"] = bool(vertex_labels)
+
+    if hasattr(G, "title") and G.title:
+        _fig, ax = pyplot.subplots()  # Create a figure and an axes
+        ax.set_title(G.title)
+
+    layout_fn = None
+    if graph_layout:
+        if not isinstance(graph_layout, str):
+            graph_layout = graph_layout.get_string_value()
+        layout_fn = NETWORKX_LAYOUTS.get(graph_layout, None)
+        if graph_layout in ["circular", "spiral", "spiral_equidistant"]:
+            pyplot.axes().set_aspect("equal")
+
+    harmonize_parameters(G, draw_options)
+
+    if layout_fn:
+        nx.draw(G, pos=layout_fn(G), **draw_options)
+    else:
+        nx.draw_shell(G, **draw_options)
+    pyplot.show()
+
+
 def get_pyplot():
     global plt, _pyplot_checked
     if not _pyplot_checked:
@@ -109,9 +163,11 @@ def get_asymptote():
     return asymptote_graph
 
 
-# A place to put plots and images. The MainThread will pick this up and show it.
-plot_queue: queue.Queue = queue.Queue()
+# A place to put plots, graphs, TeX text and images. The MainThread will pick this up and show it.
+graph_queue: queue.Queue = queue.Queue()
 image_queue: queue.Queue = queue.Queue()
+plot_queue: queue.Queue = queue.Queue()
+tex_queue: queue.Queue = queue.Queue()
 
 
 def format_output(evaluation: Evaluation, expr, format=None):
@@ -165,25 +221,11 @@ def format_output(evaluation: Evaluation, expr, format=None):
                 inner_box = boxed.elements[0]
                 box_str_sans_quotes = inner_box.value[1:-1]
                 box_str_display_math = rf"${box_str_sans_quotes}$"
-                try:
-                    # Create a figure and axis with no visible borders
-                    _, ax = mp_image.subplots(figsize=(3, 2))
-                    ax.axis("off")
-                    # Render the LaTeX string in the center
-                    # 'transform=ax.transAxes' ensures 0.5 is the exact middle of the window
-                    ax.text(
-                        0.5,
-                        0.5,
-                        box_str_display_math,
-                        size=50,
-                        ha="center",
-                        va="center",
-                        transform=ax.transAxes,
-                    )
-                    mp_image.show()
+
+                # In format_output(), after extracting box_str_sans_quotes:
+                if drawing_available["matplotlib"]:
+                    tex_queue.put(box_str_sans_quotes)
                     return String(box_str_sans_quotes)
-                except:  # noqa
-                    pass
 
     elif expr_head is SymbolImage and get_settings_value(
         evaluation.definitions, "Settings`$UseMatplotlib"
@@ -261,9 +303,8 @@ def format_output(evaluation: Evaluation, expr, format=None):
         result = expr.format(evaluation, SymbolOutputForm)
     elif format == "unformatted":
         if expr_head is PyMathicsGraph and hasattr(expr, "G"):
-            return format_graph(expr.G)
-        else:
-            result = expr.format(evaluation, SymbolOutputForm)
+            graph_queue.put(expr.G)
+        result = expr.format(evaluation, SymbolOutputForm)
     else:
         raise ValueError
 
@@ -479,26 +520,26 @@ def hierarchy_pos(
             + (1 - leaf_vs_root_factor) * rootpos[node][0],
             leafpos[node][1],
         )
-    #    pos = {node:(leaf_vs_root_factor*x1+(1-leaf_vs_root_factor)*x2, y1) for ((x1,y1), (x2,y2)) in (leafpos[node], rootpos[node]) for node in rootpos}
+
     xmax = max(x for x, y in pos.values())
-    y_list = {}
+    y_dict: dict[int, set] = {}
     for node in pos:
         x, y = pos[node] = (pos[node][0] * width / xmax, pos[node][1])
-        y_list[y] = y_list.get(y, set())
-        y_list[y].add(x)
+        y_dict[y] = y_dict.get(y, set())
+        y_dict[y].add(x)
 
     min_sep = xmax
-    for y in y_list.items():
-        x_list = sorted(y_list[y])
-        n = len(x_list) - 1
+    for y, x in y_dict.items():
+        x_sorted = sorted(x)
+        n = len(x_sorted) - 1
         if n <= 0:
             continue
-        min_sep = min([x_list[i + 1] - x_list[i] for i in range(n)] + [min_sep])
+        min_sep = min([x_sorted[i + 1] - x_sorted[i] for i in range(n)] + [min_sep])
     cached_pair = pos, min_sep
     return cached_pair
 
 
-node_size = 300  # this is networkx's default size
+node_size: int = 300  # this is networkx's default size
 
 
 def tree_layout(G):
@@ -574,54 +615,3 @@ def harmonize_parameters(G, draw_options: dict):
             int((node_size * DEFAULT_POINT_SIZE) / DEFAULT_NODE_SIZE), min=1, max=18
         )
         draw_options["font_size"] = font_size
-
-
-def format_graph(G):
-    """
-    Format a Graph
-    """
-    # FIXME handle graphviz as well
-
-    global node_size
-    global cached_pair
-
-    cached_pair = None
-
-    graph_layout = G.graph_layout if hasattr(G, "graph_layout") else None
-    node_shape = G.node_shape if hasattr(G, "node_shape") else "o"
-
-    node_size = DEFAULT_NODE_SIZE
-    draw_options = {
-        "node_size": node_size,
-        "node_shape": node_shape,
-        # "with_labels": vertex_labels # Set below
-        # "font_size": 12,        # Harmonized
-        # "node_color": "white",  # Set below
-        # "edgecolors": "black",  # Set below
-        # "width": 5,             # Marmonized
-    }
-
-    vertex_labels = G.vertex_labels if hasattr(G, "vertex_labels") else False
-    if vertex_labels:
-        draw_options["with_labels"] = bool(vertex_labels)
-
-    if hasattr(G, "title") and G.title:
-        pyplot = get_pyplot()
-        _fig, ax = pyplot.subplots()  # Create a figure and an axes
-        ax.set_title(G.title)
-
-    layout_fn = None
-    if graph_layout:
-        if not isinstance(graph_layout, str):
-            graph_layout = graph_layout.get_string_value()
-        layout_fn = NETWORKX_LAYOUTS.get(graph_layout, None)
-        if graph_layout in ["circular", "spiral", "spiral_equidistant"]:
-            get_pyplot().axes().set_aspect("equal")
-
-    harmonize_parameters(G, draw_options)
-
-    if layout_fn:
-        nx.draw(G, pos=layout_fn(G), **draw_options)
-    else:
-        nx.draw_shell(G, **draw_options)
-    get_pyplot().show()
