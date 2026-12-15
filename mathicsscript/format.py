@@ -2,6 +2,7 @@
 Format Mathics3 objects
 """
 
+import importlib
 import math
 import queue
 import random
@@ -33,50 +34,80 @@ from mathics.core.systemsymbols import (
 from mathics.format.box import format_element
 from mathics.session import get_settings_value
 
-from mathicsscript.asymptote import Asy, write_asy_and_view
-
 PyMathicsGraph = Symbol("Pymathics`Graph")
 
-has_matplotlib = find_spec("matplotlib") is not None
+drawing_available = {
+    "matplotlib": find_spec("matplotlib") is not None,
+    "cairosvg": find_spec("cairosvg") is not None,
+}
 matplotlib_version = "??"
 
-if has_matplotlib:
+if drawing_available["matplotlib"]:
     try:
         matplotlib_version = version("matplotlib")
     except PackageNotFoundError:
         pass
-    has_pyplot = find_spec("matplotlib.pyplot") is not None
-    has_mpimg = find_spec("matplotlib.image") is not None
-else:
-    has_pyplot = False
-    has_mpimg = False
 
-has_cairosvg = find_spec("cairosvg") is not None
+_asymptote_checked = False
+_mp_image_checked = False
+_pyplot_checked = False
+_svg2png_checked = False
 
-if has_pyplot:
-    import matplotlib.pyplot as plt
-else:
-    plt = None
-
-if has_mpimg:
-    import matplotlib.image as mpimg
-else:
-    mpimg = None
-
-if has_cairosvg:
-    from cairosvg import svg2png
-else:
-    svg2png = None
+mp_image = None
+plt = None
+svg2png = None
 
 
-have_asymptote = False
-try:
-    asymptote_graph = Asy(show_help=False)
-except Exception:  # noqa: BLE001
-    asymptote_graph = None
-else:
-    have_asymptote = True
-    asymptote_graph.size(200)
+def get_pyplot():
+    global plt, _pyplot_checked
+    if not _pyplot_checked:
+        _pyplot_checked = True
+        if drawing_available["matplotlib"]:
+            try:
+                plt = importlib.import_module("matplotlib.pyplot")
+            except ImportError:
+                pass
+    return plt
+
+
+def get_mp_image():
+    global mp_image, _mp_image_checked
+    if not _mp_image_checked:
+        _mp_image_checked = True
+        if drawing_available["matplotlib"]:
+            try:
+                mp_image = importlib.import_module("matplotlib.image")
+            except ImportError:
+                pass
+    return mp_image
+
+
+def get_svg2png():
+    global svg2png, _svg2png_checked
+    if not _svg2png_checked:
+        _svg2png_checked = True
+        if drawing_available["cairosvg"]:
+            try:
+                svg2png = importlib.import_module("cairosvg").svg2png
+            except ImportError:
+                pass
+    return svg2png
+
+
+def get_asymptote():
+    global _asymptote_checked, asymptote_graph
+    if not _asymptote_checked:
+        _asymptote_checked = True
+        try:
+            from mathicsscript.asymptote import Asy
+
+            asymptote_graph = Asy(show_help=False)
+        except OSError:
+            pass
+        else:
+            asymptote_graph.size(200)
+    return asymptote_graph
+
 
 # A place to put plots and images. The MainThread will pick this up and show it.
 plot_queue: queue.Queue = queue.Queue()
@@ -128,7 +159,7 @@ def format_output(evaluation: Evaluation, expr, format=None):
         render_TeXForm = get_settings_value(
             evaluation.definitions, "Settings`$UseMatplotlib"
         ) and get_settings_value(evaluation.definitions, "Settings`$RenderTeXForm")
-        if render_TeXForm:
+        if mp_image := get_mp_image() if render_TeXForm else None:
             boxed = format_element(expr, evaluation, SymbolTeXForm)
             if hasattr(boxed, "head") and boxed.head is SymbolInterpretationBox:
                 inner_box = boxed.elements[0]
@@ -136,7 +167,7 @@ def format_output(evaluation: Evaluation, expr, format=None):
                 box_str_display_math = rf"${box_str_sans_quotes}$"
                 try:
                     # Create a figure and axis with no visible borders
-                    _, ax = plt.subplots(figsize=(3, 2))
+                    _, ax = mp_image.subplots(figsize=(3, 2))
                     ax.axis("off")
                     # Render the LaTeX string in the center
                     # 'transform=ax.transAxes' ensures 0.5 is the exact middle of the window
@@ -149,30 +180,30 @@ def format_output(evaluation: Evaluation, expr, format=None):
                         va="center",
                         transform=ax.transAxes,
                     )
-                    plt.show()
+                    mp_image.show()
                     return String(box_str_sans_quotes)
                 except:  # noqa
                     pass
 
-    elif (
-        expr_head is SymbolImage
-        and get_settings_value(evaluation.definitions, "Settings`$UseMatplotlib")
-        and plt
-        and mpimg
+    elif expr_head is SymbolImage and get_settings_value(
+        evaluation.definitions, "Settings`$UseMatplotlib"
     ):
-        if hasattr(expr, "pil") and not hasattr(expr, "pillow"):
-            expr.pillow = expr.pil()
+        if get_mp_image():
+            if hasattr(expr, "pil") and not hasattr(expr, "pillow"):
+                expr.pillow = expr.pil()
 
-        if hasattr(expr, "pillow"):
-            cmap = "gray" if expr.color_space == "Grayscale" else None
-            # Pass the Pillow image and colormap to the main thread instead of calling plt.show()
-            image_queue.put((expr.pillow, cmap))
+            if hasattr(expr, "pillow"):
+                cmap = "gray" if expr.color_space == "Grayscale" else None
+                # Pass the Pillow image and colormap to the main thread instead of calling plt.show()
+                image_queue.put((expr.pillow, cmap))
+                pass
+        pass
 
     elif (
         expr_head in (SymbolGraphics, SymbolPlot)
         and get_settings_value(evaluation.definitions, "Settings`$UseMatplotlib")
-        and plt
-        and svg2png
+        and (mp_image := get_mp_image())
+        and (svg2png := get_svg2png())
     ):
         svg_expr = Expression(SymbolExportString, expr, String("SVG"))
         svg_str = svg_expr.evaluate(evaluation).to_python(string_quotes=False)
@@ -181,18 +212,20 @@ def format_output(evaluation: Evaluation, expr, format=None):
                 mode="w+b", suffix=".png", prefix="mathicsscript-"
             ) as temp_png:
                 svg2png(bytestring=svg_str, write_to=temp_png.name)
-                img = mpimg.imread(temp_png)
+                img = mp_image.imread(temp_png)
         except Exception:  # noqa
             pass
         else:
-            # Send image data
+            # Send plot image data
             plot_queue.put(img)
         return expr_type
     elif (
         expr_head in (SymbolGraphics, SymbolPlot, SymbolGraphics3D)
-        and have_asymptote
         and get_settings_value(evaluation.definitions, "Settings`$UseAsymptote")
+        and get_asymptote()
     ):
+        from mathicsscript.asymptote import write_asy_and_view
+
         asy_expr = Expression(SymbolExportString, expr, String("asy"))
         asy_str = asy_expr.evaluate(evaluation).to_python(string_quotes=False)
 
@@ -573,7 +606,8 @@ def format_graph(G):
         draw_options["with_labels"] = bool(vertex_labels)
 
     if hasattr(G, "title") and G.title:
-        _fig, ax = plt.subplots()  # Create a figure and an axes
+        pyplot = get_pyplot()
+        _fig, ax = pyplot.subplots()  # Create a figure and an axes
         ax.set_title(G.title)
 
     layout_fn = None
@@ -582,7 +616,7 @@ def format_graph(G):
             graph_layout = graph_layout.get_string_value()
         layout_fn = NETWORKX_LAYOUTS.get(graph_layout, None)
         if graph_layout in ["circular", "spiral", "spiral_equidistant"]:
-            plt.axes().set_aspect("equal")
+            get_pyplot().axes().set_aspect("equal")
 
     harmonize_parameters(G, draw_options)
 
@@ -590,4 +624,4 @@ def format_graph(G):
         nx.draw(G, pos=layout_fn(G), **draw_options)
     else:
         nx.draw_shell(G, **draw_options)
-    plt.show()
+    get_pyplot().show()

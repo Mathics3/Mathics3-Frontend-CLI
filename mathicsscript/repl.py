@@ -25,7 +25,7 @@ import mathics.core as mathics_core
 from mathics import settings
 from mathics.core.evaluation import Evaluation, Output
 from mathics.core.systemsymbols import SymbolTeXForm
-from mathicsscript.format import image_queue, plot_queue, plt
+from mathicsscript.format import get_mp_image, get_pyplot, image_queue, plot_queue
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon
 
@@ -49,19 +49,26 @@ def flush_drawing_queue():
     """
     Show any images created in evaluation.
     """
-    if plt is not None:
-        while not plot_queue.empty():
-            img = plot_queue.get_nowait()
-            ax = plt.axes([0.0, 0.0, 1.0, 1.0])
-            ax.set_axis_off()
-            ax.imshow(img)
-            plt.show()
-        while not image_queue.empty():
-            pillow_img, cmap = image_queue.get_nowait()
-            ax = plt.axes([0.0, 0.0, 1.0, 1.0])
-            ax.set_axis_off()
-            ax.imshow(pillow_img, cmap=cmap)
-            plt.show()
+
+    if plot_queue.empty() and image_queue.empty():
+        return
+
+    if (pyplot := get_pyplot()) is None:
+        return
+
+    while not plot_queue.empty():
+        img = plot_queue.get_nowait()
+        ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
+        ax.set_axis_off()
+        ax.imshow(img)
+        pyplot.show()
+
+    while not image_queue.empty():
+        pillow_img, cmap = image_queue.get_nowait()
+        ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
+        ax.set_axis_off()
+        ax.imshow(pillow_img, cmap=cmap)
+        pyplot.show()
 
 
 class TerminalOutput(Output):
