@@ -2,10 +2,14 @@
 Format Mathics3 objects
 """
 
+import importlib
 import math
+import queue
 import random
+from collections.abc import Callable
+from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
 from tempfile import NamedTemporaryFile
-from typing import Callable
 
 import networkx as nx
 from mathics.core.atoms import String
@@ -29,38 +33,177 @@ from mathics.core.systemsymbols import (
 )
 from mathics.format.box import format_element
 from mathics.session import get_settings_value
-from mathicsscript.asymptote import Asy, write_asy_and_view
 
 PyMathicsGraph = Symbol("Pymathics`Graph")
 
-try:
-    from matplotlib import __version__ as matplotlib_version
-except ImportError:
-    matplotlib_version = "??"
+drawing_available = {
+    "matplotlib": find_spec("matplotlib") is not None,
+    "cairosvg": find_spec("cairosvg") is not None,
+}
+matplotlib_version = "??"
 
-try:
-    import matplotlib.pyplot as plt
-except ImportError:
-    plt = None
+if drawing_available["matplotlib"]:
+    try:
+        matplotlib_version = version("matplotlib")
+    except PackageNotFoundError:
+        pass
 
-try:
-    import matplotlib.image as mpimg
-except ImportError:
-    mpimg = None
+_asymptote_checked = False
+_mp_image_checked = False
+_pyplot_checked = False
+_svg2png_checked = False
 
-try:
-    from cairosvg import svg2png
-except ImportError:
-    svg2png = None
+asymptote_graph = None
+mp_image = None
+plt = None
+svg2png = None
 
-have_asymptote = False
-try:
-    asymptote_graph = Asy(show_help=False)
-except Exception:
-    asymptote_graph = None
-else:
-    have_asymptote = True
-    asymptote_graph.size(200)
+
+def draw_image(pyplot, args):
+    """
+    Draw a Pillow image using Matplotlib.
+    This should be called only from the Main thread.
+    """
+    pillow_img, cmap = args
+    ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
+    ax.set_axis_off()
+    ax.imshow(pillow_img, cmap=cmap)
+    pyplot.show()
+
+
+def draw_plot(pyplot, img):
+    """
+    Draw a graphics image (e.g. an SVG) using Matplotlib
+    This should be called only from the Main thread.
+    """
+    ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
+    ax.set_axis_off()
+    ax.imshow(img)
+    pyplot.show()
+
+
+def draw_network_graph(pyplot, G):
+    """
+    Format and draw a Networkx Graph.
+    This should be called only from the Main thread.
+    """
+    # FIXME handle graphviz as well
+
+    global node_size
+    global cached_pair
+
+    cached_pair = None
+
+    graph_layout = G.graph_layout if hasattr(G, "graph_layout") else None
+    node_shape = G.node_shape if hasattr(G, "node_shape") else "o"
+
+    node_size = DEFAULT_NODE_SIZE
+    draw_options = {
+        "node_size": node_size,
+        "node_shape": node_shape,
+        # "with_labels": vertex_labels # Set below
+        # "font_size": 12,        # Harmonized
+        # "node_color": "white",  # Set below
+        # "edgecolors": "black",  # Set below
+        # "width": 5,             # Marmonized
+    }
+
+    vertex_labels = G.vertex_labels if hasattr(G, "vertex_labels") else False
+    if vertex_labels:
+        draw_options["with_labels"] = bool(vertex_labels)
+
+    if hasattr(G, "title") and G.title:
+        _fig, ax = pyplot.subplots()  # Create a figure and an axes
+        ax.set_title(G.title)
+
+    layout_fn = None
+    if graph_layout:
+        if not isinstance(graph_layout, str):
+            graph_layout = graph_layout.get_string_value()
+        layout_fn = NETWORKX_LAYOUTS.get(graph_layout, None)
+        if graph_layout in ["circular", "spiral", "spiral_equidistant"]:
+            pyplot.axes().set_aspect("equal")
+
+    harmonize_parameters(G, draw_options)
+
+    if layout_fn:
+        nx.draw(G, pos=layout_fn(G), **draw_options)
+    else:
+        nx.draw_shell(G, **draw_options)
+    pyplot.show()
+
+
+def draw_tex(pyplot, tex):
+    """
+    Draw AMSLaTeX text.
+    This should be called only from the Main thread.
+    """
+    _, ax = pyplot.subplots(figsize=(3, 2))
+    ax.axis("off")
+    ax.text(
+        0.5,
+        0.5,
+        rf"${tex}$",
+        size=50,
+        ha="center",
+        va="center",
+        transform=ax.transAxes,
+    )
+    pyplot.show()
+
+
+def get_pyplot():
+    global plt, _pyplot_checked
+    if not _pyplot_checked:
+        _pyplot_checked = True
+        if drawing_available["matplotlib"]:
+            try:
+                plt = importlib.import_module("matplotlib.pyplot")
+            except ImportError:
+                pass
+    return plt
+
+
+def get_mp_image():
+    global mp_image, _mp_image_checked
+    if not _mp_image_checked:
+        _mp_image_checked = True
+        if drawing_available["matplotlib"]:
+            try:
+                mp_image = importlib.import_module("matplotlib.image")
+            except ImportError:
+                pass
+    return mp_image
+
+
+def get_svg2png():
+    global svg2png, _svg2png_checked
+    if not _svg2png_checked:
+        _svg2png_checked = True
+        if drawing_available["cairosvg"]:
+            try:
+                svg2png = importlib.import_module("cairosvg").svg2png
+            except ImportError:
+                pass
+    return svg2png
+
+
+def get_asymptote():
+    global _asymptote_checked, asymptote_graph
+    if not _asymptote_checked:
+        _asymptote_checked = True
+        try:
+            from mathicsscript.asymptote import Asy
+
+            asymptote_graph = Asy(show_help=False)
+            asymptote_graph.size(200)
+        except Exception:  # noqa: BLE001
+            asymptote_graph = None
+    return asymptote_graph
+
+
+# A place to put plots, graphs, TeX text and images. The MainThread will pick this up and show it.
+drawing_queue: queue.Queue = queue.Queue()
 
 
 def format_output(evaluation: Evaluation, expr, format=None):
@@ -90,7 +233,7 @@ def format_output(evaluation: Evaluation, expr, format=None):
         format = evaluation.format
 
     if isinstance(format, dict):
-        return dict((k, evaluation.format_output(expr, f)) for k, f in format.items())
+        return {k: evaluation.format_output(expr, f) for k, f in format.items()}
 
     expr_type = expr.get_head_name()
     expr_head = expr.get_head()
@@ -108,73 +251,55 @@ def format_output(evaluation: Evaluation, expr, format=None):
         render_TeXForm = get_settings_value(
             evaluation.definitions, "Settings`$UseMatplotlib"
         ) and get_settings_value(evaluation.definitions, "Settings`$RenderTeXForm")
-        if render_TeXForm:
+
+        if render_TeXForm and drawing_available["matplotlib"]:
             boxed = format_element(expr, evaluation, SymbolTeXForm)
             if hasattr(boxed, "head") and boxed.head is SymbolInterpretationBox:
                 inner_box = boxed.elements[0]
                 box_str_sans_quotes = inner_box.value[1:-1]
-                box_str_display_math = rf"${box_str_sans_quotes}$"
-                try:
-                    # Create a figure and axis with no visible borders
-                    _, ax = plt.subplots(figsize=(3, 2))
-                    ax.axis("off")
-                    # Render the LaTeX string in the center
-                    # 'transform=ax.transAxes' ensures 0.5 is the exact middle of the window
-                    ax.text(
-                        0.5,
-                        0.5,
-                        box_str_display_math,
-                        size=50,
-                        ha="center",
-                        va="center",
-                        transform=ax.transAxes,
-                    )
-                    plt.show()
-                    return String(box_str_sans_quotes)
-                except:  # noqa
-                    pass
 
-    elif (
-        expr_head is SymbolImage
-        and get_settings_value(evaluation.definitions, "Settings`$UseMatplotlib")
-        and plt
-        and mpimg
+                drawing_queue.put((draw_tex, box_str_sans_quotes))
+                return String(box_str_sans_quotes)
+
+    elif expr_head is SymbolImage and get_settings_value(
+        evaluation.definitions, "Settings`$UseMatplotlib"
     ):
-        if hasattr(expr, "pil") and not hasattr(expr, "pillow"):
-            expr.pillow = expr.pil()
+        if get_mp_image():
+            if hasattr(expr, "pil") and not hasattr(expr, "pillow"):
+                expr.pillow = expr.pil()
 
-        if hasattr(expr, "pillow"):
-            cmap = "gray" if expr.color_space == "Grayscale" else None
-            plt.axes().set_axis_off()
-            plt.imshow(expr.pillow, cmap=cmap)
-            plt.show()
+            if hasattr(expr, "pillow"):
+                cmap = "gray" if expr.color_space == "Grayscale" else None
+                # Queue the Pillow image and colormap for display from the MainThread.
+                drawing_queue.put((draw_image, (expr.pillow, cmap)))
 
     elif (
         expr_head in (SymbolGraphics, SymbolPlot)
         and get_settings_value(evaluation.definitions, "Settings`$UseMatplotlib")
-        and plt
-        and svg2png
+        and (mp_image := get_mp_image())
+        and (svg2png := get_svg2png())
     ):
         svg_expr = Expression(SymbolExportString, expr, String("SVG"))
         svg_str = svg_expr.evaluate(evaluation).to_python(string_quotes=False)
-        temp_png = NamedTemporaryFile(
-            mode="w+b", suffix=".png", prefix="mathicsscript-"
-        )
         try:
-            svg2png(bytestring=svg_str, write_to=temp_png.name)
-            plt.axes().set_axis_off()
-            img = mpimg.imread(temp_png)
-            plt.imshow(img)
-            plt.show()
-            temp_png.close()
-        except:  # noqa
+            with NamedTemporaryFile(
+                mode="w+b", suffix=".png", prefix="mathicsscript-"
+            ) as temp_png:
+                svg2png(bytestring=svg_str, write_to=temp_png.name)
+                img = mp_image.imread(temp_png)
+        except Exception:  # noqa
             pass
+        else:
+            # Quueue plot image data for display on MainThread.
+            drawing_queue.put((draw_plot, img))
         return expr_type
     elif (
         expr_head in (SymbolGraphics, SymbolPlot, SymbolGraphics3D)
-        and have_asymptote
         and get_settings_value(evaluation.definitions, "Settings`$UseAsymptote")
+        and get_asymptote()
     ):
+        from mathicsscript.asymptote import write_asy_and_view
+
         asy_expr = Expression(SymbolExportString, expr, String("asy"))
         asy_str = asy_expr.evaluate(evaluation).to_python(string_quotes=False)
 
@@ -209,10 +334,13 @@ def format_output(evaluation: Evaluation, expr, format=None):
             return expr.value
         result = expr.format(evaluation, SymbolOutputForm)
     elif format == "unformatted":
-        if expr_head is PyMathicsGraph and hasattr(expr, "G"):
-            return format_graph(expr.G)
-        else:
-            result = expr.format(evaluation, SymbolOutputForm)
+        if (
+            expr_head is PyMathicsGraph
+            and hasattr(expr, "G")
+            and drawing_available["matplotlib"]
+        ):
+            drawing_queue.put((draw_network_graph, expr.G))
+        result = expr.format(evaluation, SymbolOutputForm)
     else:
         raise ValueError
 
@@ -411,7 +539,7 @@ def hierarchy_pos(
             ]
         )
 
-    rootpos, leafpos, leaf_count = _hierarchy_pos(
+    rootpos, leafpos, _leaf_count = _hierarchy_pos(
         G,
         root,
         0,
@@ -428,26 +556,26 @@ def hierarchy_pos(
             + (1 - leaf_vs_root_factor) * rootpos[node][0],
             leafpos[node][1],
         )
-    #    pos = {node:(leaf_vs_root_factor*x1+(1-leaf_vs_root_factor)*x2, y1) for ((x1,y1), (x2,y2)) in (leafpos[node], rootpos[node]) for node in rootpos}
+
     xmax = max(x for x, y in pos.values())
-    y_list = {}
+    y_dict: dict[int, set] = {}
     for node in pos:
         x, y = pos[node] = (pos[node][0] * width / xmax, pos[node][1])
-        y_list[y] = y_list.get(y, set([]))
-        y_list[y].add(x)
+        y_dict[y] = y_dict.get(y, set())
+        y_dict[y].add(x)
 
     min_sep = xmax
-    for y in y_list.keys():
-        x_list = sorted(y_list[y])
-        n = len(x_list) - 1
+    for y, x in y_dict.items():
+        x_sorted = sorted(x)
+        n = len(x_sorted) - 1
         if n <= 0:
             continue
-        min_sep = min([x_list[i + 1] - x_list[i] for i in range(n)] + [min_sep])
+        min_sep = min([x_sorted[i + 1] - x_sorted[i] for i in range(n)] + [min_sep])
     cached_pair = pos, min_sep
     return cached_pair
 
 
-node_size = 300  # this is networkx's default size
+node_size: int = 300  # this is networkx's default size
 
 
 def tree_layout(G):
@@ -458,8 +586,9 @@ def tree_layout(G):
     return pos
 
 
-def spiral_equidistant_layout(G, *args, **kwargs):
-    return nx.spiral_layout(G, equidistant=True, *args, **kwargs)
+def spiral_equidistant_layout(G, **kwargs):
+    kwargs.setdefault("equidistant", True)
+    return nx.spiral_layout(G, **kwargs)
 
 
 NETWORKX_LAYOUTS = {
@@ -522,54 +651,3 @@ def harmonize_parameters(G, draw_options: dict):
             int((node_size * DEFAULT_POINT_SIZE) / DEFAULT_NODE_SIZE), min=1, max=18
         )
         draw_options["font_size"] = font_size
-
-
-def format_graph(G):
-    """
-    Format a Graph
-    """
-    # FIXME handle graphviz as well
-
-    global node_size
-    global cached_pair
-
-    cached_pair = None
-
-    graph_layout = G.graph_layout if hasattr(G, "graph_layout") else None
-    node_shape = G.node_shape if hasattr(G, "node_shape") else "o"
-
-    node_size = DEFAULT_NODE_SIZE
-    draw_options = {
-        "node_size": node_size,
-        "node_shape": node_shape,
-        # "with_labels": vertex_labels # Set below
-        # "font_size": 12,        # Harmonized
-        # "node_color": "white",  # Set below
-        # "edgecolors": "black",  # Set below
-        # "width": 5,             # Marmonized
-    }
-
-    vertex_labels = G.vertex_labels if hasattr(G, "vertex_labels") else False
-    if vertex_labels:
-        draw_options["with_labels"] = bool(vertex_labels)
-
-    if hasattr(G, "title") and G.title:
-        fig, ax = plt.subplots()  # Create a figure and an axes
-        ax.set_title(G.title)
-
-    layout_fn = None
-    if graph_layout:
-        if not isinstance(graph_layout, str):
-            graph_layout = graph_layout.get_string_value()
-        layout_fn = NETWORKX_LAYOUTS.get(graph_layout, None)
-        if graph_layout in ["circular", "spiral", "spiral_equidistant"]:
-            plt.axes().set_aspect("equal")
-
-    harmonize_parameters(G, draw_options)
-
-    if layout_fn:
-        nx.draw(G, pos=layout_fn(G), **draw_options)
-    else:
-        nx.draw_shell(G, **draw_options)
-    plt.show()
-    return None

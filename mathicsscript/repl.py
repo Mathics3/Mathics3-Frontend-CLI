@@ -25,6 +25,10 @@ import mathics.core as mathics_core
 from mathics import settings
 from mathics.core.evaluation import Evaluation, Output
 from mathics.core.systemsymbols import SymbolTeXForm
+from mathicsscript.format import (
+    drawing_queue,
+    get_pyplot,
+)
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon
 
@@ -42,6 +46,19 @@ except ImportError:
 else:
     readline_choices = ["GNU", "Prompt", "None"]
     have_readline = True
+
+
+def flush_drawing_queue():
+    """
+    Show any images created in evaluation.
+    """
+
+    if (pyplot := get_pyplot()) is None:
+        return
+
+    while not drawing_queue.empty():
+        fn, args = drawing_queue.get_nowait()
+        fn(pyplot, args)
 
 
 class TerminalOutput(Output):
@@ -137,6 +154,7 @@ def interactive_eval_loop(
                 shell.print_result(
                     result, prompt, output_style, strict_wl_output=strict_wl_output
                 )
+                flush_drawing_queue()
 
         except ShellEscapeException as e:
             source_code = e.line
@@ -145,11 +163,16 @@ def interactive_eval_loop(
                 continue
             if len(source_code) and source_code[1] == "!":
                 try:
-                    print(open(source_code[2:], "r").read())
-                except Exception:
+                    with open(source_code[2:], "r") as f:
+                        print(f.read())
+                except Exception:  # noqa: BLE001
                     shell.errmsg(str(sys.exc_info()[1]))
             else:
-                subprocess.run(source_code[1:], shell=True)
+                # Below, "check=False", because if we get an error, we should
+                # not terminate or raise an exception.
+                # We set "shell=true" because we do want to allow all shell-like
+                # variable substitutions and aliases.
+                subprocess.run(source_code[1:], shell=True, check=False)
 
                 # Should we test exit code for adding to history?
                 GNU_readline.add_history(source_code.rstrip())

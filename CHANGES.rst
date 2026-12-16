@@ -13,6 +13,8 @@ Remove --pyextensions option.
 
 ruff code
 
+Matplotlib code reworked to be thread safe. For ``//TeXForm`` formatted code, we now also show text in the text response areas as well as rendered.
+
 
 
 10.0.0

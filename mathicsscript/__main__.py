@@ -30,35 +30,52 @@ from mathics.core.parser import MathicsFileLineFeeder
 from mathics.core.symbols import Symbol, SymbolFalse, SymbolNull, SymbolTrue
 from mathics.session import autoload_files
 
-from mathicsscript.asymptote import asymptote_version
 from mathicsscript.format import format_output, matplotlib_version
-from mathicsscript.repl import TerminalOutput, interactive_eval_loop, readline_choices
+from mathicsscript.repl import (
+    TerminalOutput,
+    flush_drawing_queue,
+    interactive_eval_loop,
+    readline_choices,
+)
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon
 from mathicsscript.version import __version__
 
+# Registered first, so it runs last among the atexit handlers.
+# Freezing moves every tracked object into the permanent generation,
+# so the collection in Py_Finalize() does not walk the large
+# Generation 2 graph left by packages such as Rubi. Unlike os._exit(),
+# the other atexit handlers, stream flushes and exit codes are kept.
+atexit.register(gc.freeze)
+
 have_readline = importlib.util.find_spec("readline") is not None
-version_string = """Mathics3 {mathics}
+
+
+def get_version_string():
+    from mathicsscript.asymptote import asymptote_version
+
+    version_string = """Mathics3 {mathics}
 on {python}
 
 Using:
 SymPy {sympy}, mpmath {mpmath}, numpy {numpy}
 """.format(
-    **version_info
-)
+        **version_info
+    )
 
-if "cython" in version_info:
-    version_string += f"cython {version_info['cython']}, "
+    if "cython" in version_info:
+        version_string += f"cython {version_info['cython']}, "
 
-if matplotlib_version is None:
-    version_string += "\nNo matplotlib installed,"
-else:
-    version_string += f"matplotlib {matplotlib_version},"
+    if matplotlib_version in (None, "??"):
+        version_string += "\nNo matplotlib installed,"
+    else:
+        version_string += f"matplotlib {matplotlib_version},"
 
-if asymptote_version is None:
-    version_string += "\nNo asymptote installed,"
-else:
-    version_string += f"\n{asymptote_version}"
+    if asymptote_version is None:
+        version_string += "\nNo asymptote installed,"
+    else:
+        version_string += f"\n{asymptote_version}"
+    return version_string
 
 
 def get_srcdir():
@@ -119,6 +136,7 @@ def load_settings_file(shell):
                 evaluation.evaluate(query)
         except KeyboardInterrupt:
             shell.errmsg("\nKeyboardInterrupt")
+    flush_drawing_queue()
     return True
 
 
@@ -346,7 +364,7 @@ def main(
                             evaluation.evaluate(query, timeout=settings.TIMEOUT)
                     except KeyboardInterrupt:
                         print("\nKeyboardInterrupt")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 print(f"\nError reading {file}: {e}; skipping reading.")
                 file = None
             else:
@@ -373,9 +391,11 @@ def main(
                     else:
                         exit_rc = -3
             except SystemExit as e:
+                flush_drawing_queue()
                 raise click.exceptions.Exit(e.code)
 
         if not persist:
+            flush_drawing_queue()
             return exit_rc
 
     if file is not None:
@@ -397,10 +417,11 @@ def main(
                 print("\nKeyboardInterrupt")
 
         if not persist:
+            flush_drawing_queue()
             return exit_rc
 
     if not quiet and prompt:
-        print(f"\nMathicscript: {__version__}, {version_string}\n")
+        print(f"\nMathicscript: {__version__}, {get_version_string()}\n")
         print(license_string + "\n")
         print(f"Quit by evaluating Quit[] or by pressing {quit_command}.\n")
     # If defined, full_form and style overwrite the predefined values.
@@ -421,6 +442,7 @@ def main(
 
     definitions.set_line_no(0)
     interactive_eval_loop(shell, charset, prompt, strict_wl_output)
+    flush_drawing_queue()
     return exit_rc
 
 
