@@ -13,12 +13,8 @@
 #   You should have received a copy of the GNU General Public License
 #   along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# Note: atexit and gc.freeze() seem to interact badly with `logger.finalize()`;
-# logger gets imported somehow.
-
-# import atexit
-# import gc
-
+import atexit
+import gc
 import importlib
 import os
 import os.path as osp
@@ -44,6 +40,13 @@ from mathicsscript.repl import (
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon
 from mathicsscript.version import __version__
+
+# Registered first, so it runs last among the atexit handlers.
+# Freezing moves every tracked object into the permanent generation,
+# so the collection in Py_Finalize() does not walk the large
+# Generation 2 graph left by packages such as Rubi. Unlike os._exit(),
+# the other atexit handlers, stream flushes and exit codes are kept.
+atexit.register(gc.freeze)
 
 have_readline = importlib.util.find_spec("readline") is not None
 

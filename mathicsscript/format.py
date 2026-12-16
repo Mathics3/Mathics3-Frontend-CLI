@@ -196,10 +196,9 @@ def get_asymptote():
             from mathicsscript.asymptote import Asy
 
             asymptote_graph = Asy(show_help=False)
-        except OSError:
-            pass
-        else:
             asymptote_graph.size(200)
+        except Exception:  # noqa: BLE001
+            asymptote_graph = None
     return asymptote_graph
 
 
@@ -252,17 +251,15 @@ def format_output(evaluation: Evaluation, expr, format=None):
         render_TeXForm = get_settings_value(
             evaluation.definitions, "Settings`$UseMatplotlib"
         ) and get_settings_value(evaluation.definitions, "Settings`$RenderTeXForm")
-        if mp_image := get_mp_image() if render_TeXForm else None:
+
+        if render_TeXForm and drawing_available["matplotlib"]:
             boxed = format_element(expr, evaluation, SymbolTeXForm)
             if hasattr(boxed, "head") and boxed.head is SymbolInterpretationBox:
                 inner_box = boxed.elements[0]
                 box_str_sans_quotes = inner_box.value[1:-1]
-                box_str_display_math = rf"${box_str_sans_quotes}$"
 
-                # In format_output(), after extracting box_str_sans_quotes:
-                if drawing_available["matplotlib"]:
-                    drawing_queue.put((draw_tex, box_str_sans_quotes))
-                    return String(box_str_sans_quotes)
+                drawing_queue.put((draw_tex, box_str_sans_quotes))
+                return String(box_str_sans_quotes)
 
     elif expr_head is SymbolImage and get_settings_value(
         evaluation.definitions, "Settings`$UseMatplotlib"
