@@ -63,7 +63,7 @@ SymPy {sympy}, mpmath {mpmath}, numpy {numpy}
     if "cython" in version_info:
         version_string += f"cython {version_info['cython']}, "
 
-    if matplotlib_version is None:
+    if matplotlib_version in (None, "??"):
         version_string += "\nNo matplotlib installed,"
     else:
         version_string += f"matplotlib {matplotlib_version},"

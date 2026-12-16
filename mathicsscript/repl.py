@@ -26,12 +26,8 @@ from mathics import settings
 from mathics.core.evaluation import Evaluation, Output
 from mathics.core.systemsymbols import SymbolTeXForm
 from mathicsscript.format import (
-    draw_graph,
+    drawing_queue,
     get_pyplot,
-    graph_queue,
-    image_queue,
-    plot_queue,
-    tex_queue,
 )
 from mathicsscript.settings import definitions
 from mathicsscript.termshell import TerminalShellCommon
@@ -57,49 +53,12 @@ def flush_drawing_queue():
     Show any images created in evaluation.
     """
 
-    if (
-        graph_queue.empty()
-        and plot_queue.empty()
-        and image_queue.empty()
-        and tex_queue.empty()
-    ):
-        return
-
     if (pyplot := get_pyplot()) is None:
         return
 
-    while not graph_queue.empty():
-        G = graph_queue.get_nowait()
-        draw_graph(G)
-
-    while not plot_queue.empty():
-        img = plot_queue.get_nowait()
-        ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
-        ax.set_axis_off()
-        ax.imshow(img)
-        pyplot.show()
-
-    while not image_queue.empty():
-        pillow_img, cmap = image_queue.get_nowait()
-        ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
-        ax.set_axis_off()
-        ax.imshow(pillow_img, cmap=cmap)
-        pyplot.show()
-
-    while not tex_queue.empty():
-        tex = tex_queue.get_nowait()
-        _, ax = pyplot.subplots(figsize=(3, 2))
-        ax.axis("off")
-        ax.text(
-            0.5,
-            0.5,
-            rf"${tex}$",
-            size=50,
-            ha="center",
-            va="center",
-            transform=ax.transAxes,
-        )
-        pyplot.show()
+    while not drawing_queue.empty():
+        fn, args = drawing_queue.get_nowait()
+        fn(pyplot, args)
 
 
 class TerminalOutput(Output):

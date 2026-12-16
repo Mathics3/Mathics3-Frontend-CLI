@@ -53,23 +53,44 @@ _mp_image_checked = False
 _pyplot_checked = False
 _svg2png_checked = False
 
+asymptote_graph = None
 mp_image = None
 plt = None
 svg2png = None
 
 
-def draw_graph(G):
+def draw_image(pyplot, args):
     """
-    Draw a Graph on the main thread.
+    Draw a Pillow image using Matplotlib.
+    This should be called only from the Main thread.
+    """
+    pillow_img, cmap = args
+    ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
+    ax.set_axis_off()
+    ax.imshow(pillow_img, cmap=cmap)
+    pyplot.show()
+
+
+def draw_plot(pyplot, img):
+    """
+    Draw a graphics image (e.g. an SVG) using Matplotlib
+    This should be called only from the Main thread.
+    """
+    ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
+    ax.set_axis_off()
+    ax.imshow(img)
+    pyplot.show()
+
+
+def draw_network_graph(pyplot, G):
+    """
+    Format and draw a Networkx Graph.
+    This should be called only from the Main thread.
     """
     # FIXME handle graphviz as well
 
     global node_size
     global cached_pair
-
-    pyplot = get_pyplot()
-    if pyplot is None:
-        return
 
     cached_pair = None
 
@@ -109,6 +130,25 @@ def draw_graph(G):
         nx.draw(G, pos=layout_fn(G), **draw_options)
     else:
         nx.draw_shell(G, **draw_options)
+    pyplot.show()
+
+
+def draw_tex(pyplot, tex):
+    """
+    Draw AMSLaTeX text.
+    This should be called only from the Main thread.
+    """
+    _, ax = pyplot.subplots(figsize=(3, 2))
+    ax.axis("off")
+    ax.text(
+        0.5,
+        0.5,
+        rf"${tex}$",
+        size=50,
+        ha="center",
+        va="center",
+        transform=ax.transAxes,
+    )
     pyplot.show()
 
 
@@ -164,10 +204,7 @@ def get_asymptote():
 
 
 # A place to put plots, graphs, TeX text and images. The MainThread will pick this up and show it.
-graph_queue: queue.Queue = queue.Queue()
-image_queue: queue.Queue = queue.Queue()
-plot_queue: queue.Queue = queue.Queue()
-tex_queue: queue.Queue = queue.Queue()
+drawing_queue: queue.Queue = queue.Queue()
 
 
 def format_output(evaluation: Evaluation, expr, format=None):
@@ -224,7 +261,7 @@ def format_output(evaluation: Evaluation, expr, format=None):
 
                 # In format_output(), after extracting box_str_sans_quotes:
                 if drawing_available["matplotlib"]:
-                    tex_queue.put(box_str_sans_quotes)
+                    drawing_queue.put((draw_tex, box_str_sans_quotes))
                     return String(box_str_sans_quotes)
 
     elif expr_head is SymbolImage and get_settings_value(
@@ -236,10 +273,8 @@ def format_output(evaluation: Evaluation, expr, format=None):
 
             if hasattr(expr, "pillow"):
                 cmap = "gray" if expr.color_space == "Grayscale" else None
-                # Pass the Pillow image and colormap to the main thread instead of calling plt.show()
-                image_queue.put((expr.pillow, cmap))
-                pass
-        pass
+                # Queue the Pillow image and colormap for display from the MainThread.
+                drawing_queue.put((draw_image, (expr.pillow, cmap)))
 
     elif (
         expr_head in (SymbolGraphics, SymbolPlot)
@@ -258,8 +293,8 @@ def format_output(evaluation: Evaluation, expr, format=None):
         except Exception:  # noqa
             pass
         else:
-            # Send plot image data
-            plot_queue.put(img)
+            # Quueue plot image data for display on MainThread.
+            drawing_queue.put((draw_plot, img))
         return expr_type
     elif (
         expr_head in (SymbolGraphics, SymbolPlot, SymbolGraphics3D)
@@ -302,8 +337,12 @@ def format_output(evaluation: Evaluation, expr, format=None):
             return expr.value
         result = expr.format(evaluation, SymbolOutputForm)
     elif format == "unformatted":
-        if expr_head is PyMathicsGraph and hasattr(expr, "G"):
-            graph_queue.put(expr.G)
+        if (
+            expr_head is PyMathicsGraph
+            and hasattr(expr, "G")
+            and drawing_available["matplotlib"]
+        ):
+            drawing_queue.put((draw_network_graph, expr.G))
         result = expr.format(evaluation, SymbolOutputForm)
     else:
         raise ValueError
