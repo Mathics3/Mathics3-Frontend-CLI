@@ -6,6 +6,7 @@ import os.path as osp
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 from tempfile import NamedTemporaryFile, gettempdir
 from typing import Final
@@ -64,25 +65,30 @@ def _wait_and_cleanup(
 ) -> None:
     try:
         if timeout is None:
-            process.wait()
+            returncode = process.wait()
         else:
             try:
-                process.wait(timeout=timeout)
+                returncode = process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 if not terminate_on_timeout:
                     return
                 process.terminate()
                 try:
-                    process.wait(timeout=1.0)
+                    returncode = process.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    process.wait()
+                    returncode = process.wait()
     except OSError:
-        process.poll()
+        returncode = process.poll()
 
     with _active_procs_lock:
         asy_path = _active_procs.pop(process, None)
     _unlink_quietly(asy_path)
+    if asy_path is not None and returncode:
+        print(
+            f"Cleaning up Aysmptote processes failed with exit status {returncode}; kill any you do not want to keep.",
+            file=sys.stderr,
+        )
 
 
 def wait_for_pending_renders() -> None:
