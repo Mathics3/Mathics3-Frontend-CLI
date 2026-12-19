@@ -7,6 +7,7 @@ import math
 import queue
 import random
 import re
+import warnings
 from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
@@ -263,15 +264,18 @@ def format_output(evaluation: Evaluation, expr, format=None):
         asy_expr = eval_ToString(expr, SymbolTeXForm, "UTF8", evaluation)
         try:
             asy_str = strip_asy_block(asy_expr.value)
-        except ValueError:
+        except ValueError as exc:
+            warnings.warn(f"Could not render Asymptote output: {exc}", RuntimeWarning)
             return expr_type
 
         else:
             from mathicsscript.asy2 import display_asy_file
 
-            # We use outformat="svg" since the defaults "eps" and "pdf" require
-            # more machinery and can therefore be more fragile.
-            display_asy_file(asy_str, outformat="svg")
+            # SVG output is used for 2D; leave 3D output format to Asymptote's viewer.
+            display_asy_file(
+                asy_str,
+                outformat=None if expr_head is SymbolGraphics3D else "svg",
+            )
 
             # Older variant:
             # from mathicsscript.asymptote import write_asy_and_view
@@ -328,17 +332,9 @@ def format_output(evaluation: Evaluation, expr, format=None):
 
 
 def get_asymptote():
-    global _asymptote_checked, asymptote_graph
-    if not _asymptote_checked:
-        _asymptote_checked = True
-        try:
-            from mathicsscript.asymptote import Asy
+    from mathicsscript.asy2 import asymptote_version
 
-            asymptote_graph = Asy(show_help=False)
-            asymptote_graph.size(200)
-        except Exception:  # noqa: BLE001
-            asymptote_graph = None
-    return asymptote_graph
+    return asymptote_version is not None
 
 
 def get_pyplot():
