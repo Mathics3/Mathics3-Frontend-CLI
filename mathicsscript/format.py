@@ -1,15 +1,17 @@
 """
-Format Mathics3 objects
+Format and display Mathics3 objects.
 """
 
 import importlib
 import math
 import queue
 import random
-from collections.abc import Callable
+import re
+import warnings
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 from tempfile import NamedTemporaryFile
+from typing import Final
 
 import networkx as nx
 from mathics.core.atoms import String
@@ -31,6 +33,7 @@ from mathics.core.systemsymbols import (
     SymbolStandardForm,
     SymbolTeXForm,
 )
+from mathics.eval.strings import eval_ToString
 from mathics.format.box import format_element
 from mathics.session import get_settings_value
 
@@ -48,7 +51,6 @@ if drawing_available["matplotlib"]:
     except PackageNotFoundError:
         pass
 
-_asymptote_checked = False
 _mp_image_checked = False
 _pyplot_checked = False
 _svg2png_checked = False
@@ -57,6 +59,8 @@ asymptote_graph = None
 mp_image = None
 plt = None
 svg2png = None
+
+node_size: float = 300.0  # this is networkx's default size
 
 
 def draw_image(pyplot, args):
@@ -68,17 +72,6 @@ def draw_image(pyplot, args):
     ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
     ax.set_axis_off()
     ax.imshow(pillow_img, cmap=cmap)
-    pyplot.show()
-
-
-def draw_plot(pyplot, img):
-    """
-    Draw a graphics image (e.g. an SVG) using Matplotlib
-    This should be called only from the Main thread.
-    """
-    ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
-    ax.set_axis_off()
-    ax.imshow(img)
     pyplot.show()
 
 
@@ -133,6 +126,17 @@ def draw_network_graph(pyplot, G):
     pyplot.show()
 
 
+def draw_plot(pyplot, img):
+    """
+    Draw a graphics image (e.g. an SVG) using Matplotlib
+    This should be called only from the Main thread.
+    """
+    ax = pyplot.axes([0.0, 0.0, 1.0, 1.0])
+    ax.set_axis_off()
+    ax.imshow(img)
+    pyplot.show()
+
+
 def draw_tex(pyplot, tex):
     """
     Draw AMSLaTeX text.
@@ -152,56 +156,6 @@ def draw_tex(pyplot, tex):
     pyplot.show()
 
 
-def get_pyplot():
-    global plt, _pyplot_checked
-    if not _pyplot_checked:
-        _pyplot_checked = True
-        if drawing_available["matplotlib"]:
-            try:
-                plt = importlib.import_module("matplotlib.pyplot")
-            except ImportError:
-                pass
-    return plt
-
-
-def get_mp_image():
-    global mp_image, _mp_image_checked
-    if not _mp_image_checked:
-        _mp_image_checked = True
-        if drawing_available["matplotlib"]:
-            try:
-                mp_image = importlib.import_module("matplotlib.image")
-            except ImportError:
-                pass
-    return mp_image
-
-
-def get_svg2png():
-    global svg2png, _svg2png_checked
-    if not _svg2png_checked:
-        _svg2png_checked = True
-        if drawing_available["cairosvg"]:
-            try:
-                svg2png = importlib.import_module("cairosvg").svg2png
-            except ImportError:
-                pass
-    return svg2png
-
-
-def get_asymptote():
-    global _asymptote_checked, asymptote_graph
-    if not _asymptote_checked:
-        _asymptote_checked = True
-        try:
-            from mathicsscript.asymptote import Asy
-
-            asymptote_graph = Asy(show_help=False)
-            asymptote_graph.size(200)
-        except Exception:  # noqa: BLE001
-            asymptote_graph = None
-    return asymptote_graph
-
-
 # A place to put plots, graphs, TeX text and images. The MainThread will pick this up and show it.
 drawing_queue: queue.Queue = queue.Queue()
 
@@ -213,21 +167,6 @@ def format_output(evaluation: Evaluation, expr, format=None):
     evaluation.py format_output() from which this was derived is similar but
     it can't make use of a front-ends specific capabilities.
     """
-
-    def eval_boxed(result, fn: Callable, evaluation, **options):
-        try:
-            boxed = fn(evaluation=evaluation, **options)
-        except BoxError:
-            boxed = None
-            if not hasattr(evaluation, "seen_box_error"):
-                evaluation.seen_box_error = True
-                evaluation.message(
-                    "General",
-                    "notboxes",
-                    Expression(SymbolFullForm, result).evaluate(evaluation),
-                )
-
-        return boxed
 
     if format is None:
         format = evaluation.format
@@ -290,7 +229,7 @@ def format_output(evaluation: Evaluation, expr, format=None):
         except Exception:  # noqa
             pass
         else:
-            # Quueue plot image data for display on MainThread.
+            # Queue plot image data for display on MainThread.
             drawing_queue.put((draw_plot, img))
         return expr_type
     elif (
@@ -298,16 +237,33 @@ def format_output(evaluation: Evaluation, expr, format=None):
         and get_settings_value(evaluation.definitions, "Settings`$UseAsymptote")
         and get_asymptote()
     ):
-        from mathicsscript.asymptote import write_asy_and_view
 
-        asy_expr = Expression(SymbolExportString, expr, String("asy"))
-        asy_str = asy_expr.evaluate(evaluation).to_python(string_quotes=False)
+        # Using TeXForm below is hoaky: in mathics core circa 10.x, it implies
+        # Asymptote is going to be used for *rendering*.
+        # This needs to be fixed in mathics-core, but that work will require
+        # major changes.
+        # We do basically the same work without the overhead that ExportString[expr, "ASY"] does
+        # but may rethought and adjusting too.
+        asy_expr = eval_ToString(expr, SymbolTeXForm, "UTF8", evaluation)
+        try:
+            asy_str = strip_asy_block(asy_expr.value)
+        except ValueError as exc:
+            warnings.warn(f"Could not render Asymptote output: {exc}", RuntimeWarning)
+            return expr_type
 
-        # Alternate older version
-        # asymptote_graph.erase()
-        # asymptote_graph.send(asy_str)
+        else:
+            from mathicsscript.asy2 import display_asy_file
 
-        write_asy_and_view(asy_str)
+            # SVG output is used for 2D; leave 3D output format to Asymptote's viewer.
+            display_asy_file(
+                asy_str,
+                outformat=None if expr_head is SymbolGraphics3D else "svg",
+            )
+
+            # Older variant:
+            # from mathicsscript.asymptote import write_asy_and_view
+            # write_asy_and_view(asy_str)
+
         return expr_type
 
     if expr is SymbolAborted:
@@ -356,6 +312,48 @@ def format_output(evaluation: Evaluation, expr, format=None):
                 Expression(SymbolFullForm, result).evaluate(evaluation),
             )
     return boxes
+
+
+def get_asymptote():
+    from mathicsscript.asy2 import asymptote_version
+
+    return asymptote_version is not None
+
+
+def get_pyplot():
+    global plt, _pyplot_checked
+    if not _pyplot_checked:
+        _pyplot_checked = True
+        if drawing_available["matplotlib"]:
+            try:
+                plt = importlib.import_module("matplotlib.pyplot")
+            except ImportError:
+                pass
+    return plt
+
+
+def get_mp_image():
+    global mp_image, _mp_image_checked
+    if not _mp_image_checked:
+        _mp_image_checked = True
+        if drawing_available["matplotlib"]:
+            try:
+                mp_image = importlib.import_module("matplotlib.image")
+            except ImportError:
+                pass
+    return mp_image
+
+
+def get_svg2png():
+    global svg2png, _svg2png_checked
+    if not _svg2png_checked:
+        _svg2png_checked = True
+        if drawing_available["cairosvg"]:
+            try:
+                svg2png = importlib.import_module("cairosvg").svg2png
+            except ImportError:
+                pass
+    return svg2png
 
 
 cached_pair = None
@@ -515,8 +513,10 @@ def hierarchy_pos(
                 )
                 leaf_count += newleaves
 
-            leftmostchild = min((x for x, y in [leafpos[child] for child in children]))
-            rightmostchild = max((x for x, y in [leafpos[child] for child in children]))
+            leftmostchild = min((x for x, _y in [leafpos[child] for child in children]))
+            rightmostchild = max(
+                (x for x, _y in [leafpos[child] for child in children])
+            )
             leafpos[root] = ((leftmostchild + rightmostchild) / 2, vert_loc)
         else:
             leaf_count = 1
@@ -538,8 +538,10 @@ def hierarchy_pos(
                 if G.degree(node) == 1 and node != root
             ]
         )
+    else:
+        leafcount = 1
 
-    rootpos, leafpos, _leaf_count = _hierarchy_pos(
+    rootpos, leafpos, leafcount = _hierarchy_pos(
         G,
         root,
         0,
@@ -575,7 +577,25 @@ def hierarchy_pos(
     return cached_pair
 
 
-node_size: int = 300  # this is networkx's default size
+ASY_BLOCK_RE: Final[re.Pattern] = re.compile(
+    r"\s*\\begin\{asy\}(.*?)\s*\\end\{asy\}\s*",
+    re.DOTALL,
+)
+
+
+def spiral_equidistant_layout(G, **kwargs):
+    kwargs.setdefault("equidistant", True)
+    return nx.spiral_layout(G, **kwargs)
+
+
+def strip_asy_block(asy_str: str) -> str:
+    """Strip \\begin{asy} and \\end{asy} markers with optional whitespace/newlines."""
+    match = ASY_BLOCK_RE.fullmatch(asy_str)
+    if match is None:
+        raise ValueError(
+            "Expected string to start with \\begin{asy} and end with \\end{asy}"
+        )
+    return match.group(1)
 
 
 def tree_layout(G):
@@ -584,11 +604,6 @@ def tree_layout(G):
     pos, min_sep = hierarchy_pos(G, root=root)
     node_size = min_sep * 2000
     return pos
-
-
-def spiral_equidistant_layout(G, **kwargs):
-    kwargs.setdefault("equidistant", True)
-    return nx.spiral_layout(G, **kwargs)
 
 
 NETWORKX_LAYOUTS = {
@@ -616,7 +631,7 @@ def clamp(value, min=-math.inf, max=math.inf):
     return value
 
 
-DEFAULT_NODE_SIZE = 300.0
+DEFAULT_NODE_SIZE: float = 300.0
 DEFAULT_POINT_SIZE = 16
 
 
