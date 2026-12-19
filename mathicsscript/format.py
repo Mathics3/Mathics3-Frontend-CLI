@@ -1,5 +1,5 @@
 """
-Format Mathics3 and display objects
+Format and display Mathics3 objects.
 """
 
 import importlib
@@ -8,7 +8,6 @@ import queue
 import random
 import re
 import warnings
-from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 from tempfile import NamedTemporaryFile
@@ -52,7 +51,6 @@ if drawing_available["matplotlib"]:
     except PackageNotFoundError:
         pass
 
-_asymptote_checked = False
 _mp_image_checked = False
 _pyplot_checked = False
 _svg2png_checked = False
@@ -62,7 +60,7 @@ mp_image = None
 plt = None
 svg2png = None
 
-node_size: int = 300  # this is networkx's default size
+node_size: float = 300.0  # this is networkx's default size
 
 
 def draw_image(pyplot, args):
@@ -169,21 +167,6 @@ def format_output(evaluation: Evaluation, expr, format=None):
     evaluation.py format_output() from which this was derived is similar but
     it can't make use of a front-ends specific capabilities.
     """
-
-    def eval_boxed(result, fn: Callable, evaluation, **options):
-        try:
-            boxed = fn(evaluation=evaluation, **options)
-        except BoxError:
-            boxed = None
-            if not hasattr(evaluation, "seen_box_error"):
-                evaluation.seen_box_error = True
-                evaluation.message(
-                    "General",
-                    "notboxes",
-                    Expression(SymbolFullForm, result).evaluate(evaluation),
-                )
-
-        return boxed
 
     if format is None:
         format = evaluation.format
@@ -530,8 +513,10 @@ def hierarchy_pos(
                 )
                 leaf_count += newleaves
 
-            leftmostchild = min((x for x, y in [leafpos[child] for child in children]))
-            rightmostchild = max((x for x, y in [leafpos[child] for child in children]))
+            leftmostchild = min((x for x, _y in [leafpos[child] for child in children]))
+            rightmostchild = max(
+                (x for x, _y in [leafpos[child] for child in children])
+            )
             leafpos[root] = ((leftmostchild + rightmostchild) / 2, vert_loc)
         else:
             leaf_count = 1
@@ -553,8 +538,10 @@ def hierarchy_pos(
                 if G.degree(node) == 1 and node != root
             ]
         )
+    else:
+        leafcount = 1
 
-    rootpos, leafpos, _leaf_count = _hierarchy_pos(
+    rootpos, leafpos, leafcount = _hierarchy_pos(
         G,
         root,
         0,
@@ -644,7 +631,7 @@ def clamp(value, min=-math.inf, max=math.inf):
     return value
 
 
-DEFAULT_NODE_SIZE = 300.0
+DEFAULT_NODE_SIZE: float = 300.0
 DEFAULT_POINT_SIZE = 16
 
 
