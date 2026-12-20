@@ -52,7 +52,7 @@ have_readline = importlib.util.find_spec("readline") is not None
 
 
 def get_version_string():
-    from mathicsscript.asymptote import asymptote_version
+    from mathicsscript.asy2 import asymptote_version
 
     version_string = """Mathics3 {mathics}
 on {python}
